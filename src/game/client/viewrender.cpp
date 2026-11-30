@@ -39,9 +39,6 @@
 #include "c_rope.h"
 #include "c_effects.h"
 #include "smoke_fog_overlay.h"
-#ifdef NEO
-#include "neo_smoke_visual_state.h"
-#endif
 #include "materialsystem/imaterialsystemhardwareconfig.h"
 #include "VGuiMatSurface/IMatSystemSurface.h"
 #include "vgui_int.h"
@@ -4619,10 +4616,6 @@ void CRendering3dView::DrawTranslucentRenderablesNoWorld( bool bInSkybox )
 {
 	VPROF( "CViewRender::DrawTranslucentRenderablesNoWorld" );
 
-#ifdef NEO
-	NeoSmokeBeginTranslucentPass();
-#endif
-
 	if ( !m_pMainView->ShouldDrawEntities() || !r_drawtranslucentrenderables.GetBool() )
 		return;
 
@@ -4699,10 +4692,6 @@ void CRendering3dView::DrawNoZBufferTranslucentRenderables( void )
 //-----------------------------------------------------------------------------
 void CRendering3dView::DrawTranslucentRenderables( bool bInSkybox, bool bShadowDepth )
 {
-#ifdef NEO
-	NeoSmokeBeginTranslucentPass();
-#endif
-
 	const ClientWorldListInfo_t& info = *m_pWorldListInfo;
 
 #ifdef PORTAL //if we're in the portal mod, we need to make a detour so we can render portal views using stencil areas
