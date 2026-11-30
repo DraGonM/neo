@@ -15,6 +15,7 @@
 #include "ui/neo_hud_ghost_cap_point.h"
 #include "materialsystem/imaterialsystem.h"
 #include "neo_smoke_visual_state.h"
+#include "model_types.h"
 #include <math.h>
 #endif
 
@@ -364,20 +365,37 @@ static constexpr float SMOKE_PROXY_SCALE = 0.575f;
 // used to size the spatial query below.
 static constexpr float SMOKE_MAX_EXPAND_RADIUS = 330.0f;
 
+// One grenade's smoke as seen by the ring: sv_neo_smoke_bloom_layers makes
+// several smoke entities per grenade at the same origin, so they are merged
+// into a single group.
+struct NeoCapSmokeGroup_t
+{
+	Vector center;
+	float radius;
+	// True only if every layer of the grenade has already been drawn this pass.
+	bool allDrawn;
+};
+
 // Finds active smoke grenades whose proxy sphere overlaps this cap zone's
-// circle in the XY plane. The proxy follows the smoke's real state: it grows
-// with the expanding sphere after detonation and shrinks faster than the smoke
-// fades while it dissipates, so the ring doesn't pop out/in.
+// circle in the XY plane. The proxy follows the smoke's real expansion.
+//
+// The ring is a normally sorted translucent renderable, so smoke can be drawn
+// before or after it. A proxy writes depth, which would depth-reject any smoke
+// drawn after it (a sphere-shaped hole in the smoke), so a proxy is only
+// returned for grenades whose smoke has ALREADY been drawn this pass. A smoke
+// the engine sorts after the ring simply draws over the ring.
 static void NeoCapRing_FindSmokeProxies(const Vector& capOrigin, float capRadius, CUtlVector<NeoCapSmokeProxy_t>& outProxies)
 {
 	const Vector2D capOrigin2D = capOrigin.AsVector2D();
 
 	const float queryRadius = capRadius + SMOKE_MAX_EXPAND_RADIUS * SMOKE_PROXY_SCALE;
 
+	CUtlVector<NeoCapSmokeGroup_t> groups;
+
 	CEntitySphereQuery sphereQuery(capOrigin, queryRadius);
 
 	for (C_BaseEntity *pEnt = sphereQuery.GetCurrentEntity();
-		pEnt != NULL && outProxies.Count() < SMOKE_PROXY_MAX_COUNT;
+		pEnt != NULL;
 		sphereQuery.NextEntity(), pEnt = sphereQuery.GetCurrentEntity())
 	{
 		// Returns false for anything that isn't a formed smoke grenade.
@@ -405,9 +423,41 @@ static void NeoCapRing_FindSmokeProxies(const Vector& capOrigin, float capRadius
 			continue;
 		}
 
+		// Layers of one grenade share an origin: merge them into one group.
+		NeoCapSmokeGroup_t *pGroup = NULL;
+		FOR_EACH_VEC(groups, groupIndex)
+		{
+			if (groups[groupIndex].center.DistToSqr(state.center) < 1.0f)
+			{
+				pGroup = &groups[groupIndex];
+				break;
+			}
+		}
+
+		if (pGroup)
+		{
+			pGroup->radius = max(pGroup->radius, radius);
+			pGroup->allDrawn = pGroup->allDrawn && state.drawnThisPass;
+		}
+		else if (groups.Count() < SMOKE_PROXY_MAX_COUNT)
+		{
+			NeoCapSmokeGroup_t& group = groups[groups.AddToTail()];
+			group.center = state.center;
+			group.radius = radius;
+			group.allDrawn = state.drawnThisPass;
+		}
+	}
+
+	FOR_EACH_VEC(groups, groupIndex)
+	{
+		if (!groups[groupIndex].allDrawn)
+		{
+			continue;
+		}
+
 		NeoCapSmokeProxy_t& proxy = outProxies[outProxies.AddToTail()];
-		proxy.center = state.center;
-		proxy.radius = radius;
+		proxy.center = groups[groupIndex].center;
+		proxy.radius = groups[groupIndex].radius;
 	}
 }
 
@@ -498,6 +548,11 @@ static void NeoCapRing_DrawSmokeProxies(const CUtlVector<NeoCapSmokeProxy_t>& pr
 
 int CNEOGhostCapturePoint::DrawModel(int flags)
 {
+	// Never draw into the shadow/SSAO depth passes.
+	if (flags & (STUDIO_SHADOWDEPTHTEXTURE | STUDIO_SSAODEPTHTEXTURE)) {
+		return 0;
+	}
+
 	int cl_neo_cap_zone_edge_value = cl_neo_cap_zone_edge.GetInt();
 
 	if (!m_bIsActive || !m_pRingMaterial || !m_pRingJinraiMaterial || !m_pRingNsfMaterial || cl_neo_cap_zone_edge_value == NEO_CAP_EDGE_OFF) {

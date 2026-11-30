@@ -174,6 +174,10 @@ public:
 	// See NeoGetSmokeGrenadeVisualState().
 	float						GetExpandRadius() const { return m_ExpandRadius; }
 	float						GetMaxExpandRadius() const { return m_SpacingRadius * 2; }
+
+	// The translucent pass (NeoSmokeBeginTranslucentPass()) in which this smoke
+	// last started rendering its particles; -1 = never.
+	int							m_nNeoDrawnPassId;
 #endif
 
 	
@@ -222,6 +226,15 @@ private:
 
 
 #ifdef NEO
+// Bumped once per translucent pass by the view code, so "drawn this pass"
+// stamps (C_ParticleSmokeGrenade::m_nNeoDrawnPassId) go stale on their own.
+static int s_NeoTranslucentPassId = 0;
+
+void NeoSmokeBeginTranslucentPass()
+{
+	s_NeoTranslucentPassId++;
+}
+
 bool NeoGetSmokeGrenadeVisualState(C_BaseEntity *pEnt, NeoSmokeGrenadeVisualState_t &outState)
 {
 	C_ParticleSmokeGrenade *pSmoke = dynamic_cast<C_ParticleSmokeGrenade*>(pEnt);
@@ -244,6 +257,7 @@ bool NeoGetSmokeGrenadeVisualState(C_BaseEntity *pEnt, NeoSmokeGrenadeVisualStat
 	// m_FadeAlpha is the time fade already multiplied by expandFraction
 	// (see Update()); undo that to get the pure fade.
 	outState.fade = (expandFraction > 0.01f) ? clamp(pSmoke->m_FadeAlpha / expandFraction, 0.0f, 1.0f) : 1.0f;
+	outState.drawnThisPass = (pSmoke->m_nNeoDrawnPassId == s_NeoTranslucentPassId);
 	return true;
 }
 #endif
@@ -359,6 +373,8 @@ C_ParticleSmokeGrenade::C_ParticleSmokeGrenade()
 	m_bStarted = false;
 
 #ifdef NEO
+	m_nNeoDrawnPassId = -1;
+
 	// Smoke is non-solid, so without this it never enters the spatial partition
 	// and CEntitySphereQuery (used by the cap zone ring to find nearby smoke)
 	// would never return it.
@@ -728,6 +744,12 @@ inline void C_ParticleSmokeGrenade::ApplyDynamicLight( const Vector &vParticlePo
 ConVar r_neo_thermal_smoke_alpha("r_neo_thermal_smoke_alpha", "0.03", FCVAR_CHEAT | FCVAR_DEVELOPMENTONLY, "Smoke grenade transparency in thermal vision",true, 0.0f, true, 1.0f);
 void C_ParticleSmokeGrenade::RenderParticles( CParticleRenderIterator *pIterator )
 {
+#ifdef NEO
+	// Only an int store: nothing may be drawn from inside the particle draw
+	// (see NeoGetSmokeGrenadeVisualState()'s drawnThisPass).
+	m_nNeoDrawnPassId = s_NeoTranslucentPassId;
+#endif
+
 	const SmokeGrenadeParticle* pParticle = (const SmokeGrenadeParticle*)pIterator->GetFirst();
 	while (pParticle)
 	{
