@@ -681,8 +681,8 @@ int CNEOGhostCapturePoint::DrawModel(int flags)
 	constexpr float LOGO_SIZE = 16.0f;
 	constexpr float LOGO_BOTTOM = 2.0f;
 	const float logoRadius = m_flCapzoneRadius - 1.0f;
-	// draw logo only 5 times
-	constexpr int LOGO_SEGMENTS = 5;
+	// draw logo only 3 or 5 times
+	const int LOGO_SEGMENTS = m_flCapzoneRadius > 128.0f ? 5 : 3;
 	const float zLogoBottom = capOrigin.z + LOGO_BOTTOM;
 
 	pRenderContext->Bind(capTeam == TEAM_JINRAI ? m_pRingJinraiMaterial : m_pRingNsfMaterial);
