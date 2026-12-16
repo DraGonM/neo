@@ -5,3 +5,10 @@
 neo_nightvision_ps30.fxc
 neo_motionvision_ps30.fxc
 neo_thermalvision_ps30.fxc
+
+/////////
+// PBR //
+/////////
+
+pbr_vs30.fxc
+pbr_ps30.fxc

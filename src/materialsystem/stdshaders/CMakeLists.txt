@@ -135,3 +135,17 @@ target_sources_grouped(
     Neo_refract_dx9_helper.cpp
     Neo_refract_dx9_helper.h
 )
+
+target_sources_grouped(
+    TARGET game_shader_dx9
+    NAME "Source Files"
+    FILES
+    pbr_dx9.cpp
+)
+
+target_sources_grouped(
+    TARGET game_shader_dx9
+    NAME "Header Files"
+    FILES
+    cpp_shader_constant_register_map.h
+)
