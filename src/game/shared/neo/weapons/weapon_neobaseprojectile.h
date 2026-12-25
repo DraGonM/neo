@@ -13,6 +13,27 @@
 // them without conflicting with anything.
 constexpr int NEO_THROWABLE_SECONDARY_BUTTONS = IN_ATTACK2 | IN_AIM;
 
+class CViewSetup;
+
+// Simulated grenade flight path: one position per simulation tick (points[0]
+// is the launch position), plus the simulated duration from launch to the end
+// of the path.
+struct NeoGrenadeTrajectoryPath
+{
+	CUtlVector<Vector> m_vecPoints;
+	float m_flDuration = 0.0f;
+};
+
+// Simulates a grenade launch against the world - the same physics the real
+// projectile and the server-side trajectory highlight use - and fills in
+// outPath. bExplosive selects the end condition: an explosive grenade
+// detonates on its fuse even in mid-air, a smoke grenade flies until it comes
+// to rest. Shared by the server-side highlight and the client-side
+// follow-cam preview. bLogCollisions additionally logs every trace hit the
+// simulation takes (entity, normal, fraction) - used to debug the client
+// simulation diverging from the real grenade's physics.
+void SimulateNeoGrenadeTrajectory(bool bExplosive, const Vector& vecSrc, const Vector& vecVel, NeoGrenadeTrajectoryPath& outPath, bool bLogCollisions = false);
+
 class CNEOBaseProjectile : public CNEOBaseCombatWeapon
 {
 	DECLARE_CLASS(CNEOBaseProjectile, CNEOBaseCombatWeapon);
@@ -24,6 +45,43 @@ public:
 	// down for medium and near throws. The strength is driven by the attack
 	// buttons held while winding up; see BeginThrowWindup/UpdateThrowStrength.
 	float GetThrowSpeedScale() const { return m_flThrowSpeedScale; }
+
+#ifdef CLIENT_DLL
+public:
+	// Builds the picture-in-picture view setup for the wind-up landing preview:
+	// the camera hovers above the target at flPitchDeg (down angle against the
+	// floor, offset opposite flCamYaw), collision-traced out of geometry, so the
+	// predicted landing point sits at the centre of the preview.
+	// Returns false if no view is available.
+	static bool CalcGrenadePreviewView(const Vector& vecTarget, float flCamYaw, float flPitchDeg, CViewSetup& outView);
+
+	// Builds the post-release follow view: a frozen-angle camera - vecOrient is
+	// frozen at release (launch yaw, downward pitch) and never rotates, not
+	// even through bounces - whose position vecCamPos is driven each frame by
+	// the HUD element: a fixed offset from the grenade along the inverse of
+	// that axis, so the camera translates 1:1 with the grenade and keeps it
+	// centred.
+	static bool CalcGrenadeFollowView(const Vector& vecCamPos, const QAngle& vecOrient, CViewSetup& outView);
+
+	// Queues the picture-in-picture world view built by CalcGrenadePreviewView,
+	// using the same overlay mechanism as CWeaponIFMBaseCamera. Only one view
+	// can be queued per scene, so all preview queueing is driven by the HUD
+	// element (CNEOHud_GrenadePreview), which also frames the view around
+	// CalcGrenadePreviewRect's rect.
+	static void QueueGrenadePreviewView(const Vector& vecTarget, float flCamYaw);
+
+	// Bottom-left picture-in-picture rect for the landing preview, in screen
+	// coordinates, sized by cl_neo_grenade_preview_size.
+	static void CalcGrenadePreviewRect(int& x, int& y, int& w, int& h);
+
+	// Accessors for the replicated preview/throw state the HUD follow-cam
+	// consumes; see the members.
+	float GetNeoGrenadeThrowTime() const { return m_flNeoGrenadeThrowTime; }
+	const Vector& GetNeoGrenadeThrowSrc() const { return m_vecNeoGrenadeThrowSrc; }
+	const Vector& GetNeoGrenadeThrowVel() const { return m_vecNeoGrenadeThrowVel; }
+	float GetNeoGrenadePreviewExpire() const { return m_flNeoGrenadePreviewExpire; }
+	const Vector& GetNeoGrenadePreviewEnd() const { return m_vecNeoGrenadePreviewEnd; }
+#endif
 
 protected:
 	void GetThrowPos(const Vector& throwFwd, const Vector& pos, Vector& outPos) const;
@@ -44,8 +102,10 @@ protected:
 	// Simulates that launch against the world, bounces included, and draws the
 	// predicted path with the same visuals as the grenade show_path trail.
 	// Self-gating: only draws while sv_neo_grenade_show_trajectory is enabled
-	// (cheat-protected), or while waiting for players / in warmup.
-	void DebugDrawThrowTrajectory(CNEO_Player* pPlayer) const;
+	// (cheat-protected), or while waiting for players / in warmup. Also
+	// replicates the predicted landing point for the client-side preview (see
+	// m_vecNeoGrenadePreviewEnd), so it must stay non-const.
+	void DebugDrawThrowTrajectory(CNEO_Player* pPlayer);
 #endif
 
 	// Snaps the throw strength to the level implied by the attack buttons held
@@ -90,4 +150,19 @@ protected:
 	// until all attack buttons have been released, so a button still held down
 	// doesn't instantly re-cook and eat another grenade.
 	bool m_bAwaitAttackRelease = false;
+
+	// Predicted landing point of the current wind-up throw, replicated so
+	// clients can render the picture-in-picture landing preview. The server
+	// refreshes the expire time each frame the trajectory prediction runs;
+	// clients show the preview while curtime < expire.
+	Vector m_vecNeoGrenadePreviewEnd = Vector(0.0f, 0.0f, 0.0f);
+	float m_flNeoGrenadePreviewExpire = 0.0f;
+
+	// Launch parameters replicated at the moment of release, so the client
+	// can simulate the flight for the follow-cam preview (see
+	// SimulateNeoGrenadeTrajectory). The throw time also doubles as the
+	// "a grenade was just released" signal.
+	Vector m_vecNeoGrenadeThrowSrc = Vector(0.0f, 0.0f, 0.0f);
+	Vector m_vecNeoGrenadeThrowVel = Vector(0.0f, 0.0f, 0.0f);
+	float m_flNeoGrenadeThrowTime = 0.0f;
 };

@@ -1684,6 +1684,7 @@ set(UNITY_SOURCE_NEO_UI
     neo/ui/neo_hud_deathnotice.cpp
     neo/ui/neo_hud_friendly_marker.cpp
     neo/ui/neo_hud_game_event.cpp
+    neo/ui/neo_hud_grenade_preview.cpp
     neo/ui/neo_hud_ghost_beacons.cpp
     neo/ui/neo_hud_ghost_cap_point.cpp
     neo/ui/neo_hud_ghost_marker.cpp
@@ -1730,6 +1731,7 @@ target_sources_grouped(
     neo/ui/neo_hud_deathnotice.h
     neo/ui/neo_hud_friendly_marker.h
     neo/ui/neo_hud_game_event.h
+    neo/ui/neo_hud_grenade_preview.h
     neo/ui/neo_hud_ghost_beacons.h
     neo/ui/neo_hud_ghost_cap_point.h
     neo/ui/neo_hud_ghost_marker.h

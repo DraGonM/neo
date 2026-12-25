@@ -99,6 +99,12 @@ private:
 	virtual void ResolveFlyCollisionCustom( trace_t &trace, Vector &vecVelocity );
 	
 	float m_flDetonateTime;
+#ifdef NEO
+	// Debug (sv_neo_grenade_debug): earliest time the next floor-contact
+	// collision may be logged; wall/ceiling hits always log. A resting
+	// grenade re-triggers floor contacts every tick, so they are throttled.
+	float m_flDebugNextCollisionLogTime = 0.0f;
+#endif
 #endif
 };
 

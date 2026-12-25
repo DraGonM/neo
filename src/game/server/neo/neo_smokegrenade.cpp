@@ -34,6 +34,7 @@ ConVar sv_neo_smoke_blocker_delay("sv_neo_smoke_blocker_delay", "1.0", FCVAR_CHE
 extern ConVar sv_neo_grenade_cor;
 extern ConVar sv_neo_grenade_gravity;
 extern ConVar sv_neo_grenade_friction;
+extern ConVar sv_neo_grenade_debug;
 void CNEOGrenadeSmoke::Spawn(void)
 {
 	Precache();
@@ -76,6 +77,20 @@ int CNEOGrenadeSmoke::OnTakeDamage(const CTakeDamageInfo& inputInfo)
 
 void CNEOGrenadeSmoke::DelayThink()
 {
+	// Debug: periodic real-physics sample (0.1s cadence) - compare against
+	// the client's [FollowCam] nade= positions, which follow the simulated
+	// curve. water/solid/settled expose physics the sim deliberately skips.
+	if (sv_neo_grenade_debug.GetBool())
+	{
+		const Vector& vecPos = GetAbsOrigin();
+		const Vector& vecVel = GetAbsVelocity();
+		ConMsg("[NadePhys] smoke sample: now=%.2f pos=(%.1f %.1f %.1f) vel=(%.1f %.1f %.1f) water=%d settled=%d\n",
+			gpGlobals->curtime,
+			vecPos.x, vecPos.y, vecPos.z,
+			vecVel.x, vecVel.y, vecVel.z,
+			GetWaterLevel(), m_hasSettled ? 1 : 0);
+	}
+
 	if (TryDetonate())
 	{
 		return;
@@ -89,8 +104,18 @@ void CNEOGrenadeSmoke::DelayThink()
 		m_bHasWarnedAI = true;
 	}
 
+	const bool bWasSettled = m_hasSettled;
 	m_hasSettled = CloseEnough(m_lastPos, GetAbsOrigin(), 0.1f);
 	m_lastPos = GetAbsOrigin();
+
+	// Debug: the real settle moment - the simulated curve ends when the
+	// bounce speed drops below 30 u/s, which is a different criterion.
+	if (sv_neo_grenade_debug.GetBool() && m_hasSettled && !bWasSettled)
+	{
+		const Vector& vecPos = GetAbsOrigin();
+		ConMsg("[NadePhys] smoke settled: now=%.2f pos=(%.1f %.1f %.1f)\n",
+			gpGlobals->curtime, vecPos.x, vecPos.y, vecPos.z);
+	}
 
 	SetNextThink(gpGlobals->curtime + 0.1);
 }
@@ -118,6 +143,14 @@ void CNEOGrenadeSmoke::Detonate(void)
 	if (!m_hasBeenMadeNonSolid)
 	{
 		m_hasBeenMadeNonSolid = true;
+
+		// Debug: the real activation moment (settle + fuse expiry).
+		if (sv_neo_grenade_debug.GetBool())
+		{
+			const Vector& vecPos = GetAbsOrigin();
+			ConMsg("[NadePhys] smoke detonate: now=%.2f pos=(%.1f %.1f %.1f)\n",
+				gpGlobals->curtime, vecPos.x, vecPos.y, vecPos.z);
+		}
 
 		SetupParticles(sv_neo_smoke_bloom_layers.GetInt());
 		m_flSmokeBloomTime = gpGlobals->curtime;

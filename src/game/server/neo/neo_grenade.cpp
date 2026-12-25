@@ -36,6 +36,7 @@ extern ConVar sv_neo_grenade_cor;
 extern ConVar sv_neo_grenade_gravity;
 extern ConVar sv_neo_grenade_friction;
 extern ConVar sv_neo_grenade_fuse_timer;
+extern ConVar sv_neo_grenade_debug;
 void CNEOGrenadeFrag::Spawn(void)
 {
 	Precache();
@@ -74,6 +75,20 @@ int CNEOGrenadeFrag::OnTakeDamage(const CTakeDamageInfo &inputInfo)
 
 void CNEOGrenadeFrag::DelayThink()
 {
+	// Debug: periodic real-physics sample (0.1s cadence) - compare against
+	// the client's [FollowCam] nade= positions, which follow the simulated
+	// curve. water/solid expose physics the sim deliberately skips.
+	if (sv_neo_grenade_debug.GetBool())
+	{
+		const Vector& vecPos = GetAbsOrigin();
+		const Vector& vecVel = GetAbsVelocity();
+		ConMsg("[NadePhys] frag sample: now=%.2f pos=(%.1f %.1f %.1f) vel=(%.1f %.1f %.1f) water=%d solid=%d\n",
+			gpGlobals->curtime,
+			vecPos.x, vecPos.y, vecPos.z,
+			vecVel.x, vecVel.y, vecVel.z,
+			GetWaterLevel(), m_inSolid ? 1 : 0);
+	}
+
 	if (gpGlobals->curtime > GetDetonateTimerLength())
 	{
 		Detonate();
@@ -94,6 +109,15 @@ void CNEOGrenadeFrag::DelayThink()
 
 void CNEOGrenadeFrag::Explode(trace_t* pTrace, int bitsDamageType)
 {
+	// Debug: the real detonation event - compare against the simulated
+	// path's end time/position from the client's [FollowCam] activate line.
+	if (sv_neo_grenade_debug.GetBool())
+	{
+		const Vector& vecPos = GetAbsOrigin();
+		ConMsg("[NadePhys] frag explode: now=%.2f pos=(%.1f %.1f %.1f)\n",
+			gpGlobals->curtime, vecPos.x, vecPos.y, vecPos.z);
+	}
+
 	BaseClass::Explode(pTrace, bitsDamageType);
 #ifdef GAME_DLL
 	auto pThrower = GetThrower();

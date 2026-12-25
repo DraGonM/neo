@@ -21,6 +21,10 @@ float GetCurrentGravity( void );
 
 	#include "soundent.h"
 
+#ifdef NEO
+	extern ConVar sv_neo_grenade_debug;
+#endif
+
 	BEGIN_DATADESC( CBaseGrenadeProjectile )
 		DEFINE_THINKFUNC( DangerSoundThink ),
 	END_DATADESC()
@@ -236,6 +240,15 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 
 	void CBaseGrenadeProjectile::ResolveFlyCollisionCustom( trace_t &trace, Vector &vecVelocity )
 	{
+#ifdef NEO
+		// Debug: capture the collision details at entry - the floor-slide
+		// branch below re-sweeps through PhysicsPushEntity(&trace), which
+		// overwrites the trace before the log at the bottom runs.
+		const Vector vecVelIn = GetAbsVelocity();
+		const Vector vecNormalIn = trace.plane.normal;
+		CBaseEntity* pHitEntityIn = trace.m_pEnt;
+#endif
+
 		//Assume all surfaces have the same elasticity
 		float flSurfaceElasticity = 1.0;
 
@@ -350,6 +363,33 @@ ConVar cl_neo_grenade_show_path("cl_neo_grenade_show_path", "0", FCVAR_ARCHIVE |
 			}
 		}
 		
+#ifdef NEO
+		// Debug: log the collision - what was hit (including whether it was
+		// a player or the thrower themself), the surface normal, and the
+		// velocity in/out. Floor contacts are throttled (a resting grenade
+		// re-triggers them every tick); wall/ceiling hits always log.
+		if (sv_neo_grenade_debug.GetBool())
+		{
+			const bool bDebugFloor = vecNormalIn.z > 0.7f;
+			if (!bDebugFloor || gpGlobals->curtime >= m_flDebugNextCollisionLogTime)
+			{
+				m_flDebugNextCollisionLogTime = gpGlobals->curtime + 0.25f;
+
+				const Vector vecPos = GetAbsOrigin();
+				const Vector vecVelOut = GetAbsVelocity();
+				ConMsg("[NadePhys] bounce: now=%.2f pos=(%.1f %.1f %.1f) normal=(%.2f %.2f %.2f) velIn=(%.1f %.1f %.1f) velOut=(%.1f %.1f %.1f) hit=%s player=%d thrower=%d\n",
+					gpGlobals->curtime,
+					vecPos.x, vecPos.y, vecPos.z,
+					vecNormalIn.x, vecNormalIn.y, vecNormalIn.z,
+					vecVelIn.x, vecVelIn.y, vecVelIn.z,
+					vecVelOut.x, vecVelOut.y, vecVelOut.z,
+					pHitEntityIn ? pHitEntityIn->GetClassname() : "world",
+					(pHitEntityIn && pHitEntityIn->IsPlayer()) ? 1 : 0,
+					(pHitEntityIn && pHitEntityIn == GetThrower()) ? 1 : 0);
+			}
+		}
+#endif
+
 		BounceSound();
 	}
 

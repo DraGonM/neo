@@ -30,6 +30,19 @@ ConVar sv_neo_infinite_smoke_grenades("sv_neo_infinite_smoke_grenades", "0", FCV
 IMPLEMENT_NETWORKCLASS_ALIASED(WeaponSmokeGrenade, DT_WeaponSmokeGrenade)
 
 BEGIN_NETWORK_TABLE(CWeaponSmokeGrenade, DT_WeaponSmokeGrenade)
+#ifdef CLIENT_DLL
+	RecvPropVector(RECVINFO(m_vecNeoGrenadePreviewEnd)),
+	RecvPropTime(RECVINFO(m_flNeoGrenadePreviewExpire)),
+	RecvPropVector(RECVINFO(m_vecNeoGrenadeThrowSrc)),
+	RecvPropVector(RECVINFO(m_vecNeoGrenadeThrowVel)),
+	RecvPropTime(RECVINFO(m_flNeoGrenadeThrowTime)),
+#else
+	SendPropVector(SENDINFO_NOCHECK(m_vecNeoGrenadePreviewEnd), 0, SPROP_NOSCALE),
+	SendPropTime(SENDINFO_NOCHECK(m_flNeoGrenadePreviewExpire)),
+	SendPropVector(SENDINFO_NOCHECK(m_vecNeoGrenadeThrowSrc), 0, SPROP_NOSCALE),
+	SendPropVector(SENDINFO_NOCHECK(m_vecNeoGrenadeThrowVel), 0, SPROP_NOSCALE),
+	SendPropTime(SENDINFO_NOCHECK(m_flNeoGrenadeThrowTime)),
+#endif
 END_NETWORK_TABLE()
 
 #ifdef CLIENT_DLL
@@ -259,6 +272,7 @@ void CWeaponSmokeGrenade::ItemPostFrame(void)
 }
 
 extern ConVar sv_neo_grenade_fuse_timer;
+extern ConVar sv_neo_grenade_debug;
 void CWeaponSmokeGrenade::ThrowGrenade(CNEO_Player* pPlayer, bool isAlive, CBaseEntity *pAttacker)
 {
 	if (!sv_neo_infinite_smoke_grenades.GetBool())
@@ -271,6 +285,38 @@ void CWeaponSmokeGrenade::ThrowGrenade(CNEO_Player* pPlayer, bool isAlive, CBase
 	// Same launch math the trajectory debug overlay predicts with.
 	Vector vecSrc, vecThrow;
 	CalcGrenadeThrowLaunch(pPlayer, vecSrc, vecThrow);
+
+	// Replicate the launch for the client-side follow-cam preview.
+	m_vecNeoGrenadeThrowSrc = vecSrc;
+	m_vecNeoGrenadeThrowVel = vecThrow;
+	m_flNeoGrenadeThrowTime = gpGlobals->curtime;
+
+	// Debug: the exact launch values the real grenade spawns with - compare
+	// against the client's [FollowCam] activate line (the replicated values).
+	if (sv_neo_grenade_debug.GetBool())
+	{
+		const Vector& vecPlayerVel = pPlayer->GetAbsVelocity();
+		ConMsg("[NadeThrow] smoke: now=%.2f src=(%.1f %.1f %.1f) vel=(%.1f %.1f %.1f) scale=%.2f playerVel=(%.1f %.1f %.1f) tick=%.4f frame=%.4f\n",
+			gpGlobals->curtime,
+			vecSrc.x, vecSrc.y, vecSrc.z,
+			vecThrow.x, vecThrow.y, vecThrow.z,
+			GetThrowSpeedScale(),
+			vecPlayerVel.x, vecPlayerVel.y, vecPlayerVel.z,
+			gpGlobals->interval_per_tick, gpGlobals->frametime);
+
+		// Run the same simulation the client's follow-cam uses, against the
+		// server's world: its [TrajSim-S] hit lines vs. the client's
+		// [TrajSim-C] lines vs. the real grenade's [NadePhys] bounce lines
+		// pinpoint where the three disagree.
+		NeoGrenadeTrajectoryPath debugPath;
+		SimulateNeoGrenadeTrajectory(false, vecSrc, vecThrow, debugPath, true);
+		const int nDebugPoints = debugPath.m_vecPoints.Count();
+		ConMsg("[NadeThrow] smoke sim: dur=%.2f end=(%.1f %.1f %.1f)\n",
+			debugPath.m_flDuration,
+			nDebugPoints > 0 ? debugPath.m_vecPoints[nDebugPoints - 1].x : 0.0f,
+			nDebugPoints > 0 ? debugPath.m_vecPoints[nDebugPoints - 1].y : 0.0f,
+			nDebugPoints > 0 ? debugPath.m_vecPoints[nDebugPoints - 1].z : 0.0f);
+	}
 
 	CBaseGrenadeProjectile* pGrenade = NEOSmokegrenade_Create(vecSrc, vec3_angle, vecThrow, AngularImpulse(600, random->RandomInt(-1200, 1200), 0), ((!(pPlayer->IsAlive()) || !isAlive) && pAttacker) ? pAttacker : pPlayer);
 
