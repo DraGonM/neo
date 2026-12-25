@@ -84,6 +84,7 @@ bool CWeaponGrenade::Deploy(void)
 {
 	m_bRedraw = false;
 	m_bDrawbackFinished = false;
+	ResetThrowStrength();
 
 	return BaseClass::Deploy();
 }
@@ -94,6 +95,7 @@ bool CWeaponGrenade::Holster(CBaseCombatWeapon *pSwitchingTo)
 	m_bRedraw = false;
 	m_bDrawbackFinished = false;
 	m_AttackPaused = GRENADE_PAUSED_NO;
+	ResetThrowStrength();
 
 	return BaseClass::Holster(pSwitchingTo);
 }
@@ -143,9 +145,15 @@ void CWeaponGrenade::PrimaryAttack(void)
 	{
 		return;
 	}
-	if (m_AttackPaused != GRENADE_PAUSED_PRIMARY)
+	// A wind-up in progress (primary or secondary) owns the attack buttons: don't
+	// let LMB hijack an RMB cook, and don't re-cook while a button from the last
+	// throw is still held down.
+	if (m_AttackPaused == GRENADE_PAUSED_NO && !m_bAwaitAttackRelease)
 	{
 		// Note that this is a primary attack and prepare the grenade attack to pause.
+		// Snaps the throw strength to the level implied by the held buttons
+		// (LMB only: far; LMB+RMB held: medium).
+		BeginThrowWindup(pPlayer);
 		m_AttackPaused = GRENADE_PAUSED_PRIMARY;
 		SendWeaponAnim(ACT_VM_PULLPIN);
 
@@ -177,6 +185,41 @@ void CWeaponGrenade::ItemPostFrame(void)
 		return;
 	}
 
+	auto pOwner = static_cast<CNEO_Player*>(GetOwner());
+
+	if (pOwner)
+	{
+		// Ease the throw strength toward the level implied by the held attack
+		// buttons (far/medium/near), and clear the post-throw wait once no attack
+		// buttons are held anymore.
+		UpdateThrowStrength(pOwner);
+
+		// Secondary-button-only wind-up: a near-throw cook started with the
+		// secondary attack button (right mouse / aim button / +attack2 key).
+		// Skipped when LMB was pressed on the same frame, so a simultaneous press
+		// goes through the primary attack path instead (both buttons held: medium
+		// strength).
+		if ((pOwner->m_afButtonPressed & NEO_THROWABLE_SECONDARY_BUTTONS) &&
+			!(pOwner->m_afButtonPressed & IN_ATTACK) &&
+			m_AttackPaused == GRENADE_PAUSED_NO &&
+			!m_bAwaitAttackRelease &&
+			!m_bRedraw &&
+			HasPrimaryAmmo() &&
+			!ShootingIsPrevented() &&
+			gpGlobals->curtime >= m_flNextPrimaryAttack &&
+			gpGlobals->curtime >= m_flNextSecondaryAttack)
+		{
+			BeginThrowWindup(pOwner);
+			m_AttackPaused = GRENADE_PAUSED_SECONDARY;
+			SendWeaponAnim(ACT_VM_PULLPIN);
+
+			// Don't let weapon idle interfere in the middle of a throw!
+			m_flTimeWeaponIdle = FLT_MAX;
+			m_flNextPrimaryAttack = m_flNextSecondaryAttack = gpGlobals->curtime + SequenceDuration();
+			m_bDrawbackFinished = false;
+		}
+	}
+
 	if (!m_bDrawbackFinished)
 	{
 		if ((m_flNextPrimaryAttack <= gpGlobals->curtime) && (m_flNextSecondaryAttack <= gpGlobals->curtime))
@@ -185,37 +228,57 @@ void CWeaponGrenade::ItemPostFrame(void)
 		}
 	}
 
-	if (m_bDrawbackFinished)
+	if (m_bDrawbackFinished && pOwner)
 	{
-		auto pOwner = static_cast<CNEO_Player*>(GetOwner());
-
-		if (pOwner)
+		// The throw only fires once all attack buttons are released, so a
+		// staggered LMB/RMB release doesn't let go early.
+		switch (m_AttackPaused)
 		{
-			switch (m_AttackPaused)
+		case GRENADE_PAUSED_PRIMARY:
+			if (!(pOwner->m_nButtons & (IN_ATTACK | NEO_THROWABLE_SECONDARY_BUTTONS)) && gpGlobals->curtime >= m_flNextPrimaryAttack)
 			{
-			case GRENADE_PAUSED_PRIMARY:
-				if (!(pOwner->m_nButtons & IN_ATTACK) && gpGlobals->curtime >= m_flNextPrimaryAttack)
-				{
-					ThrowGrenade(pOwner);
+				ThrowGrenade(pOwner);
 
-					SendWeaponAnim(ACT_VM_THROW);
-					m_flNextPrimaryAttack = m_flNextSecondaryAttack = m_flTimeWeaponIdle = gpGlobals->curtime + SequenceDuration();
-					m_bDrawbackFinished = false;
-					m_AttackPaused = GRENADE_PAUSED_NO;
-				}
-				break;
-
-			default:
-				if (m_bRedraw)
-				{
-					Reload();
-				}
-				break;
+				SendWeaponAnim(ACT_VM_THROW);
+				m_flNextPrimaryAttack = m_flNextSecondaryAttack = m_flTimeWeaponIdle = gpGlobals->curtime + SequenceDuration();
+				m_bDrawbackFinished = false;
+				m_AttackPaused = GRENADE_PAUSED_NO;
+				m_bAwaitAttackRelease = true;
 			}
+			break;
+
+		case GRENADE_PAUSED_SECONDARY:
+			if (!(pOwner->m_nButtons & (IN_ATTACK | NEO_THROWABLE_SECONDARY_BUTTONS)) && gpGlobals->curtime >= m_flNextSecondaryAttack)
+			{
+				ThrowGrenade(pOwner);
+
+				SendWeaponAnim(ACT_VM_THROW);
+				m_flNextPrimaryAttack = m_flNextSecondaryAttack = m_flTimeWeaponIdle = gpGlobals->curtime + SequenceDuration();
+				m_bDrawbackFinished = false;
+				m_AttackPaused = GRENADE_PAUSED_NO;
+				m_bAwaitAttackRelease = true;
+			}
+			break;
+
+		default:
+			if (m_bRedraw)
+			{
+				Reload();
+			}
+			break;
 		}
 	}
 
 	BaseClass::ItemPostFrame();
+
+#ifdef GAME_DLL
+	// Debug overlay: predicted trajectory while the wind-up is active.
+	// Self-gating (cheat-protected cvar / warmup) happens inside.
+	if (pOwner && m_AttackPaused != GRENADE_PAUSED_NO)
+	{
+		DebugDrawThrowTrajectory(pOwner);
+	}
+#endif
 }
 
 extern ConVar sv_neo_exp_dmg_modifier;
@@ -229,28 +292,9 @@ void CWeaponGrenade::ThrowGrenade(CNEO_Player *pPlayer, bool isAlive, CBaseEntit
 	}
 
 #ifndef CLIENT_DLL
-	QAngle angThrow = pPlayer->LocalEyeAngles();
-
-	if (angThrow.x >= 0)
-		// Below horizon
-		angThrow.x = -10 + angThrow.x * ((90 + 10) / 90.0);
-	else
-		// Above horizon
-		angThrow.x = -10 + angThrow.x * ((90 - 10) / 90.0);
-
-	float flVel = (90 - angThrow.x) * 6;
-
-	if (flVel > sv_neo_grenade_throw_intensity.GetFloat())
-		flVel = sv_neo_grenade_throw_intensity.GetFloat();
-
-	Vector vForward;
-	AngleVectors(angThrow, &vForward, nullptr, nullptr);
-
-	Vector vecSrc = pPlayer->GetAbsOrigin() + pPlayer->GetViewOffset();
-
-	GetThrowPos(vForward, vecSrc);
-
-	Vector vecThrow = vForward * flVel + pPlayer->GetAbsVelocity();
+	// Same launch math the trajectory debug overlay predicts with.
+	Vector vecSrc, vecThrow;
+	CalcGrenadeThrowLaunch(pPlayer, vecSrc, vecThrow);
 
 	CBaseGrenadeProjectile *pGrenade = NEOFraggrenade_Create(vecSrc, vec3_angle, vecThrow, AngularImpulse(600, random->RandomInt(-1200, 1200), 0), ((!(pPlayer->IsAlive()) || !isAlive) && pAttacker) ? pAttacker : pPlayer, false);
 
