@@ -104,6 +104,15 @@ public:
 
 	QAngle GetAnimEyeAngles( void ) { return m_angEyeAngles.Get(); }
 
+#ifdef NEO
+	// NEO NOTE (bot_mimic ratchet fix): set while this player is a bot_mimic puppet driven by a
+	// spectator. Replicated to the client; tells the animstate to track feet yaw toward eye yaw
+	// while standing instead of freezing the goal, which ratcheted the body ±90° and flickered
+	// the model back and forth while the spectator rotated the chase cam.
+	void SetNeoMimicTrackView( bool bTrack ) { m_bNeoMimicTrackView = bTrack; }
+	bool GetNeoMimicTrackView( void ) const { return m_bNeoMimicTrackView; }
+#endif
+
 	Vector GetAttackSpread( CBaseCombatWeapon *pWeapon, CBaseEntity *pTarget = NULL );
 	virtual Vector GetAutoaimVector( float flDelta );
 
@@ -204,6 +213,9 @@ private:
 
 	bool m_bEnterObserver;
 	bool m_bReady;
+#ifdef NEO
+	CNetworkVar( bool, m_bNeoMimicTrackView );
+#endif
 };
 
 inline CHL2MP_Player *ToHL2MPPlayer( CBaseEntity *pEntity )

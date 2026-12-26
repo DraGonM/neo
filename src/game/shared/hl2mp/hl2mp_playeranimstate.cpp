@@ -48,6 +48,16 @@
 extern ConVar sv_showanimstate;
 extern ConVar showanimstate_log;
 
+#ifdef NEO
+#ifdef CLIENT_DLL
+// NEO (bot_mimic smooth-follow fix): exponential time-constant (seconds) used by a bot_mimic
+// puppet to track the spectator's already-server-damped eye yaw with its body yaw. Exposed as a
+// cvar so the follow tightness can be balanced live. See ComputePoseParam_AimYaw below.
+static ConVar bot_mimic_body_track_time( "bot_mimic_body_track_time", "0.05", 0,
+	"Exponential time-constant (s) for a bot_mimic puppet's body-yaw tracking of the spectator eye yaw. Smaller = tighter follow (less torso twist). Replaces the stock rate-limited converger whose |delta|>=60 clamp saturates into a fast constant-rate catch-up sweep that reads as micro-stutter on flicks/reversals. 0 = snap directly to the eye yaw." );
+#endif
+#endif
+
 //-----------------------------------------------------------------------------
 // Purpose: 
 // Input  : *pPlayer - 
@@ -759,7 +769,12 @@ void CHL2MPPlayerAnimState::ComputePoseParam_AimYaw( CStudioHdr *pStudioHdr )
 
 #ifdef NEO
 	// If we are moving or leaning or are prone and undeployed.
-	if ( bMoving || m_bForceAimYaw || IsLeaning(pStudioHdr) )
+	// NEO NOTE (bot_mimic ratchet fix): GetNeoMimicTrackView() is replicated from the server and
+	// set while this player is a bot_mimic puppet driven by a spectator. Including it here makes
+	// the feet converge smoothly toward the eye yaw instead of freezing the goal — the frozen
+	// goal ratcheted the body ±90° (goal snap + fast sweep), flickering the model back and forth
+	// while the spectator rotated the chase cam.
+	if ( bMoving || m_bForceAimYaw || IsLeaning(pStudioHdr) || GetHL2MPPlayer()->GetNeoMimicTrackView() )
 #else
 	// If we are moving or are prone and undeployed.
 	if ( bMoving || m_bForceAimYaw )
@@ -809,6 +824,34 @@ void CHL2MPPlayerAnimState::ComputePoseParam_AimYaw( CStudioHdr *pStudioHdr )
 		{
 			m_flCurrentFeetYaw = m_flGoalFeetYaw;
 		}
+#ifdef NEO
+#ifdef CLIENT_DLL
+		else if ( GetHL2MPPlayer()->GetNeoMimicTrackView() )
+		{
+			// NEO NOTE (bot_mimic micro-stutter fix): the spectator-driven eye yaw is already
+			// server-damped smooth (bounded by bot_mimic_yaw_max_rate). The stock ConvergeYawAngles
+			// (below) clamps |delta|/60 and SATURATES to a constant 720 deg/s once the feet lag exceeds
+			// 60 deg -- on flicks/reversals the lag transiently blows past 60, producing a fast mechanical
+			// catch-up sweep against the (steady) chase cam that reads as body micro-stutter
+			// ("lag then snap to catch up"). Track the smooth eye yaw with a short exponential smoother
+			// instead: no saturation (catch-up decelerates smoothly) and a small lag (equilibrium
+			// ~ eye-rate * tau). tau is tunable via bot_mimic_body_track_time.
+			const float flTrackTau = bot_mimic_body_track_time.GetFloat();
+			if ( flTrackTau > 0.0001f )
+			{
+				const float flYawDelta = AngleNormalize( m_flGoalFeetYaw - m_flCurrentFeetYaw );
+				const float flBlend = clamp( gpGlobals->frametime / flTrackTau, 0.0f, 1.0f );
+				m_flCurrentFeetYaw = AngleNormalize( m_flCurrentFeetYaw + flYawDelta * flBlend );
+			}
+			else
+			{
+				// tau <= 0: snap directly to the (smooth) eye yaw.
+				m_flCurrentFeetYaw = m_flGoalFeetYaw;
+			}
+			m_flLastAimTurnTime = gpGlobals->curtime;
+		}
+#endif
+#endif
 		else
 		{
 			ConvergeYawAngles( m_flGoalFeetYaw, 720.0f, gpGlobals->frametime, m_flCurrentFeetYaw );
@@ -990,6 +1033,84 @@ void CHL2MPPlayerAnimState::DebugShowAnimState(int iStartLine)
 	{
 		AnimStatePrintf(iLine++, "ent yaw: %.2f, body_yaw: %.2f, body_pitch: %.2f, move_x: %.2f, move_y: %.2f",
 			m_angRender[YAW], g_flLastBodyYaw, g_flLastBodyPitch, m_DebugAnimData.m_vecMoveYaw.x, m_DebugAnimData.m_vecMoveYaw.y);
+	}
+
+	// NEO NOTE (bot_mimic chase-cam flicker diagnostics): raw eye/feet yaw with per-frame deltas.
+	// m_flCurrentFeetYaw drives the model render yaw (m_angRender[YAW]); eyeYaw is the (received)
+	// m_angEyeAngles value feeding ComputePoseParam_AimYaw. If dE/dF alternate sign every frame
+	// while the spectator rotates the chase cam, the oscillation is introduced at this layer or
+	// by the inputs shown (mov/force/lean select the goal-feet-yaw branch).
+	{
+		CStudioHdr *pStudioHdr = m_pHL2MPPlayer->GetModelPtr();
+		static float s_flDbgLastEyeYaw = 0.0f;
+		static float s_flDbgLastFeetYaw = 0.0f;
+		static float s_flDbgLastAbsYaw = 0.0f;
+		static bool s_bDbgFirstFrame = true;
+		// NEO NOTE (micro-stutter hunt, part 2): the CLIENT model root yaw is GetAbsAngles()[YAW]
+		// (SetupBones builds the whole-model transform from GetRenderAngles()==GetAbsAngles()). The
+		// animstate only writes feetYaw into SetAbsAngles on the SERVER (#ifndef CLIENT_DLL), so on the
+		// client the rendered root yaw is the *interpolated server abs-angle stream* -- a different
+		// stream than the smooth eyeYaw/feetYaw logged here. Log it + its per-frame delta: if dA is
+		// non-zero every frame it's interpolated (smooth); if dA holds 0 then jumps, the abs-angles are
+		// snapping at the snapshot rate and that snap is the visible bot stutter.
+		const float flAbsYaw = m_pHL2MPPlayer->GetAbsAngles()[YAW];
+		const float flEyeDelta = s_bDbgFirstFrame ? 0.0f : AngleNormalize( m_flEyeYaw - s_flDbgLastEyeYaw );
+		const float flFeetDelta = s_bDbgFirstFrame ? 0.0f : AngleNormalize( m_flCurrentFeetYaw - s_flDbgLastFeetYaw );
+		const float flAbsDelta = s_bDbgFirstFrame ? 0.0f : AngleNormalize( flAbsYaw - s_flDbgLastAbsYaw );
+		s_flDbgLastEyeYaw = m_flEyeYaw;
+		s_flDbgLastFeetYaw = m_flCurrentFeetYaw;
+		s_flDbgLastAbsYaw = flAbsYaw;
+		s_bDbgFirstFrame = false;
+
+		// NEO NOTE (micro-stutter hunt, part 3): IDENTIFY the logged entity. absYaw came back pinned at 0,
+		// which a living player-model bot should never have -- this may be the SPECTATOR (dead local player,
+		// abs-angles 0, view yaw rotating) rather than the bot, because the cl_showanimstate -2 targeting only
+		// switches to the observer target when target->IsPlayer(). Log who we're actually logging + the
+		// observer target and whether it IsPlayer, so one capture settles bot-vs-spectator.
+		const int iEnt = m_pHL2MPPlayer->entindex();
+		int iLoc = 0, iOtgt = 0, iOtgtPl = 0;
+#ifdef CLIENT_DLL
+		iLoc = m_pHL2MPPlayer->IsLocalPlayer() ? 1 : 0;
+		if ( C_BasePlayer* pLocalDbg = C_BasePlayer::GetLocalPlayer() )
+		{
+			if ( C_BaseEntity* pOtgtDbg = pLocalDbg->GetObserverTarget() )
+			{
+				iOtgt = pOtgtDbg->entindex();
+				iOtgtPl = pOtgtDbg->IsPlayer() ? 1 : 0;
+			}
+		}
+#endif
+
+		// NEO NOTE (micro-stutter hunt): log the raw per-frame dt (gpGlobals->frametime) that drives the
+		// yaw convergence above, plus a spike flag vs a slow baseline. The baseline is a decoupled EMA that
+		// is only updated on non-spike frames, so isolated frame-time hitches (~2x) don't inflate it.
+		// If dF pulses line up with spike=1 frames, the visible bot stepping is dt-driven frame hitches.
+		static float s_flDbgDtBaseline = 0.0f;
+		static bool s_bDbgDtInit = false;
+		const float flDt = gpGlobals->frametime;
+		int iDtSpike = 0;
+		if ( !s_bDbgDtInit || s_flDbgDtBaseline <= 0.0f )
+		{
+			s_flDbgDtBaseline = flDt;
+			s_bDbgDtInit = true;
+		}
+		if ( flDt > s_flDbgDtBaseline * 1.6f )
+		{
+			iDtSpike = 1;
+		}
+		if ( !iDtSpike )
+		{
+			s_flDbgDtBaseline += ( flDt - s_flDbgDtBaseline ) * 0.05f;
+		}
+
+		AnimStatePrintf(iLine++, "dt %.5f spike %d | ent %d loc %d otgt %d otgtPl %d | eyeYaw: %.2f dE %.2f | goalFeet: %.2f feetYaw: %.2f dF %.2f | absYaw: %.2f dA %.2f | aimYaw: %.2f | mov %d force %d lean %d",
+			flDt, iDtSpike,
+			iEnt, iLoc, iOtgt, iOtgtPl,
+			m_flEyeYaw, flEyeDelta, m_flGoalFeetYaw, m_flCurrentFeetYaw, flFeetDelta,
+			flAbsYaw, flAbsDelta,
+			m_DebugAnimData.m_flAimYaw,
+			( vOuterVel.Length() > 1.0f ) ? 1 : 0, m_bForceAimYaw ? 1 : 0,
+			( pStudioHdr && IsLeaning( pStudioHdr ) ) ? 1 : 0);
 	}
 
 	// Draw a red triangle on the ground for the eye yaw.

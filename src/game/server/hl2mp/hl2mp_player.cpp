@@ -110,6 +110,9 @@ IMPLEMENT_SERVERCLASS_ST(CHL2MP_Player, DT_HL2MP_Player)
 	SendPropExclude( "DT_BaseFlex", "m_blinktoggle" ),
 	SendPropExclude( "DT_BaseFlex", "m_viewtarget" ),
 	SendPropBool(SENDINFO(m_fIsWalking)),
+	// NEO NOTE (bot_mimic ratchet fix): replicated so the client + server animstates can track
+	// feet yaw to eye yaw for mimic puppet bots (CHL2MPPlayerAnimState::ComputePoseParam_AimYaw).
+	SendPropBool( SENDINFO(m_bNeoMimicTrackView) ),
 #endif
 
 #ifndef NEO // NEOTODO (Adam) This is causing the player to have a m_flMaxSpeed value of 0 during prediction, even though client and server set this value correctly, causing the players position to jitter
@@ -208,6 +211,9 @@ CHL2MP_Player::CHL2MP_Player() : m_PlayerAnimState( this )
 
 	m_bEnterObserver = false;
 	m_bReady = false;
+#ifdef NEO
+	m_bNeoMimicTrackView = false;
+#endif
 
 	BaseClass::ChangeTeam( 0 );
 	

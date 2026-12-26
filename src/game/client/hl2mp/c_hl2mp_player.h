@@ -129,6 +129,9 @@ public:
 	virtual void StartWalking( void );
 	virtual void StopWalking( void );
 	inline bool IsWalking() const { return m_fIsWalking; }
+	// NEO NOTE (bot_mimic ratchet fix): replicated from the server; true while this player is a
+	// bot_mimic puppet driven by a spectator. See CHL2MP_Player::SetNeoMimicTrackView.
+	inline bool GetNeoMimicTrackView() const { return m_bNeoMimicTrackView; }
 #else
 	void StartWalking( void );
 	void StopWalking( void );
@@ -185,6 +188,9 @@ private:
 	CNetworkVar( HL2MPPlayerState, m_iPlayerState );	
 
 	bool m_fIsWalking = false;
+#ifdef NEO
+	bool m_bNeoMimicTrackView = false;
+#endif
 };
 
 inline C_HL2MP_Player *ToHL2MPPlayer( CBaseEntity *pEntity )

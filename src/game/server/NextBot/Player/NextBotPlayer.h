@@ -795,6 +795,8 @@ inline void _NextBot_BuildUserCommand( CUserCmd *cmd, const QAngle &viewangles, 
 #ifdef NEO
 extern ConVar bot_mimic;
 extern ConVar bot_mimic_yaw_offset;
+extern ConVar bot_mimic_debug;
+extern ConVar bot_mimic_yaw_max_rate;
 #endif // NEO
 template < typename PlayerType >
 inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
@@ -822,6 +824,24 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 	}
 
 #ifdef NEO
+	// NEO NOTE (bot_mimic ratchet fix): replicate whether this bot is currently a mimic puppet
+	// driven by a spectator, so the server + client animstates track feet yaw toward eye yaw
+	// while standing instead of freezing the goal and ratcheting the body ±90°. The flag is
+	// cleared automatically when mimic is off, the source is invalid, or the source is a live
+	// player (1:1 mimic keeps stock animstate behavior).
+	{
+		bool bMimicTrackView = false;
+		if (bot_mimic.GetBool())
+		{
+			auto pMimicSource = UTIL_PlayerByIndex(bot_mimic.GetInt());
+			bMimicTrackView = pMimicSource && pMimicSource->IsObserver();
+		}
+		if (auto pNeoBot = static_cast<PlayerType*>(GetEntity()))
+		{
+			pNeoBot->SetNeoMimicTrackView(bMimicTrackView);
+		}
+	}
+
 	if (bot_mimic.GetBool())
 	{
 		auto pPlayerMimicked = UTIL_PlayerByIndex(bot_mimic.GetInt());
@@ -837,7 +857,26 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 				}
 
 				cmd = *pPlayerMimicked->GetLastUserCommand();
+
+				// NEO NOTE (bot_mimic spectator-camera flicker): when the mimicked player is a
+				// spectator their usercmd viewangles carry the spectate camera yaw. In chase cam that
+				// camera is built around the bot being watched, so copying the angle 1:1 every tick
+				// makes the bot yaw snap/oscillate toward the camera and its model animation flicker
+				// back and forth. Damping the yaw toward the target at a bounded rate keeps the bot
+				// following the spectator smoothly. Set bot_mimic_yaw_max_rate <= 0 to disable.
+				const float flSrcRawYaw = cmd.viewangles[YAW];
+				const float flPrevAppliedYaw = pThisBot->pl.v_angle[YAW];
 				cmd.viewangles[YAW] += bot_mimic_yaw_offset.GetFloat();
+
+				const float flMimicYawMaxRate = bot_mimic_yaw_max_rate.GetFloat();
+				const bool bMimicDampYaw = (flMimicYawMaxRate > 0.0f) && pPlayerMimicked->IsObserver();
+				if (bMimicDampYaw)
+				{
+					const float flMaxStep = flMimicYawMaxRate * gpGlobals->interval_per_tick;
+					// ApproachAngle() normalizes via anglemod() which lands in [0,360); re-normalize to the
+					// conventional [-180,180] so the bot's yaw doesn't drift into an unusual range.
+					cmd.viewangles[YAW] = AngleNormalize(ApproachAngle(cmd.viewangles[YAW], flPrevAppliedYaw, flMaxStep));
+				}
 
 				if (cmd.weaponselect != 0) // mimicked player swapped weapon
 				{
@@ -874,6 +913,39 @@ inline void NextBotPlayer< PlayerType >::PhysicsSimulate( void )
 
 				// actually execute player commands and do player physics
 				PlayerType::PhysicsSimulate();
+
+				// NEO NOTE: bot_mimic diagnostics. Logs the copied command and the resulting yaw so
+				// the spectator-camera -> bot-yaw coupling (and any oscillation) can be observed.
+				// absYaw = the server animstate's feet yaw from last tick's PostThink (the value the
+				// server animstate wrote into the entity angles); cross-check it against the client's
+				// feetYaw (cl_showanimstate) to see which side of the chain oscillates.
+				// bot_mimic_debug: 1 = throttled summary (~2/s), 2 = every tick.
+				if (bot_mimic_debug.GetBool())
+				{
+					const float flAppliedYaw = pThisBot->pl.v_angle[YAW];
+					const float flYawDelta = AngleDiff(flAppliedYaw, flPrevAppliedYaw);
+					static float s_flMimicDbgNextLogTime = 0.0f;
+					if (bot_mimic_debug.GetInt() >= 2 || gpGlobals->curtime >= s_flMimicDbgNextLogTime)
+					{
+						s_flMimicDbgNextLogTime = gpGlobals->curtime + 0.5f;
+						DevMsg("bot_mimic[%d] src=%s(#%d) obs=%d mode=%d specThis=%d | srcYaw=%.2f cmdYaw=%.2f appliedYaw=%.2f dYaw=%.2f | absYaw=%.2f | f=%.0f s=%.0f u=%.0f btn=%d | rate=%.0f damp=%d\n",
+							pThisBot->entindex(),
+							pPlayerMimicked->GetPlayerName(),
+							pPlayerMimicked->entindex(),
+							pPlayerMimicked->IsObserver() ? 1 : 0,
+							pPlayerMimicked->GetObserverMode(),
+							(pPlayerMimicked->GetObserverTarget() == pThisBot) ? 1 : 0,
+							flSrcRawYaw,
+							cmd.viewangles[YAW],
+							flAppliedYaw,
+							flYawDelta,
+							pThisBot->GetAbsAngles()[YAW],
+							cmd.forwardmove, cmd.sidemove, cmd.upmove, (int)cmd.buttons,
+							flMimicYawMaxRate,
+							bMimicDampYaw ? 1 : 0);
+					}
+				}
+
 				return;
 			}
 		}

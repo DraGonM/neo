@@ -121,6 +121,8 @@ void PlayerBody::Reset( void )
 ConVar bot_mimic( "bot_mimic", "0", 0, "Bot uses usercmd of player by index." );
 #ifdef NEO
 ConVar bot_mimic_yaw_offset("bot_mimic_yaw_offset", "0", 0, "Offsets the bot yaw.");
+ConVar bot_mimic_debug("bot_mimic_debug", "0", 0, "Log bot_mimic copied command + resulting yaw to diagnose spectator-camera flicker. 1 = throttled summary (~2/s), 2 = every tick.");
+ConVar bot_mimic_yaw_max_rate("bot_mimic_yaw_max_rate", "360", 0, "Max yaw rate (deg/s) the bot turns toward the mimicked player's yaw. Only applied when the mimicked player is a spectator, whose chase-cam yaw is coupled to the bot and makes its animation flicker. 0 = copy yaw 1:1 (no smoothing).");
 #endif // NEO
 
 //-----------------------------------------------------------------------------------------------
