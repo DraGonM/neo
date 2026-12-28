@@ -81,9 +81,6 @@ LINK_ENTITY_TO_CLASS( player, C_BaseHLPlayer );
 //-----------------------------------------------------------------------------
 C_BaseHLPlayer::C_BaseHLPlayer()
 {
-	AddVar( &m_Local.m_vecPunchAngle, &m_Local.m_iv_vecPunchAngle, LATCH_SIMULATION_VAR );
-	AddVar( &m_Local.m_vecPunchAngleVel, &m_Local.m_iv_vecPunchAngleVel, LATCH_SIMULATION_VAR );
-
 	// fixing cuts in the projected texture - env_projectedtexture
 	static ConVarRef scissor("r_flashlightscissor");
 	scissor.SetValue("0");
